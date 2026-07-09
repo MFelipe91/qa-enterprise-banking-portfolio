@@ -14,7 +14,8 @@ en el sector bancario/fintech, con foco en lo que ese sector exige:
 funcional de operaciones monetarias**, verificadas desde ambas capas para no
 depender de una sola fuente de verdad.
 
-> 📄 **[Informe de pentest](pentest-report/REPORTE_PENTEST_PARABANK.md)** — los
+> 📄 **[Informe de pentest (PDF)](pentest-report/Informe_Pentest_ParaBank.pdf)** ·
+> [versión Markdown](pentest-report/REPORTE_PENTEST_PARABANK.md) — los
 > hallazgos de seguridad de este repo, redactados en formato de evaluación
 > profesional (resumen ejecutivo, CVSS 3.1 calculado, remediación), no solo
 > como comentarios en el código.
