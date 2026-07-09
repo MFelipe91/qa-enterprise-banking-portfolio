@@ -14,6 +14,11 @@ en el sector bancario/fintech, con foco en lo que ese sector exige:
 funcional de operaciones monetarias**, verificadas desde ambas capas para no
 depender de una sola fuente de verdad.
 
+> 📄 **[Informe de pentest](pentest-report/REPORTE_PENTEST_PARABANK.md)** — los
+> hallazgos de seguridad de este repo, redactados en formato de evaluación
+> profesional (resumen ejecutivo, CVSS 3.1 calculado, remediación), no solo
+> como comentarios en el código.
+
 ## Arquitectura
 
 ```
@@ -36,6 +41,8 @@ qa-enterprise-banking-portfolio/
 │       ├── test_api_authorization.py  # OWASP API1: Broken Object Level Authorization
 │       ├── test_api_functional.py     # Login y transferencias vía API
 │       └── test_api_contracts.py      # Validación de schema de las respuestas
+├── pentest-report/
+│   └── REPORTE_PENTEST_PARABANK.md    # Hallazgos en formato de evaluación de seguridad profesional
 └── .github/workflows/ci.yml      # Corre ambas suites en cada push
 ```
 
