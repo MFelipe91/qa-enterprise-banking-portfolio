@@ -1,29 +1,45 @@
 # QA Enterprise Banking Portfolio — ParaBank
 
-Framework de automatización QA construido en **Python + Selenium WebDriver +
-Pytest**, siguiendo el patrón **Page Object Model (POM)**, sobre la
-aplicación de práctica bancaria [ParaBank](https://parabank.parasoft.com/parabank).
+Framework de automatización QA en **Python + Pytest**, sobre la aplicación de
+práctica bancaria [ParaBank](https://parabank.parasoft.com/parabank), testeada
+en **dos capas de la pirámide de testing**:
+
+- **UI** (`tests/`) — Selenium WebDriver + Page Object Model.
+- **API** (`api_tests/`) — `requests` + un cliente de API dedicado, testeando
+  el backend REST directamente, sin pasar por el navegador.
 
 Construido como pieza de portafolio para postulación a roles de QA Engineer
-en el sector bancario/fintech, con foco en dos pilares que ese sector exige:
-**seguridad perimetral (OWASP)** y **corrección funcional de operaciones
-monetarias**.
+en el sector bancario/fintech, con foco en lo que ese sector exige:
+**seguridad (OWASP Top 10 y OWASP API Security Top 10)** y **corrección
+funcional de operaciones monetarias**, verificadas desde ambas capas para no
+depender de una sola fuente de verdad.
 
 ## Arquitectura
 
 ```
 qa-enterprise-banking-portfolio/
-├── config.py              # BASE_URL, credenciales y timeouts (vía env vars)
-├── conftest.py             # Fixture del WebDriver + captura automática de screenshots en fallos
+├── config.py                    # URLs, credenciales y timeouts compartidos por ambas suites
 ├── requirements.txt
-├── pages/
-│   ├── base_page.py        # find / find_optional / click / type
-│   ├── login_page.py       # Login y logout
-│   └── transfer_page.py    # Accounts Overview y Transfer Funds
-├── tests/
-│   └── test_banking.py     # Casos de seguridad y funcionales
-└── .github/workflows/ci.yml
+├── pages/                       # Page Objects (capa UI)
+│   ├── base_page.py              # find / find_optional / click / type
+│   ├── login_page.py             # Login y logout
+│   └── transfer_page.py          # Accounts Overview y Transfer Funds
+├── tests/                        # Suite de UI (Selenium)
+│   ├── conftest.py                # Fixture del WebDriver + screenshot automático en fallos
+│   └── test_banking.py            # Casos de seguridad y funcionales
+├── api_tests/                    # Suite de API (requests)
+│   ├── conftest.py                # Fixture del cliente HTTP + evidencia JSON en fallos
+│   ├── clients/
+│   │   ├── base_client.py         # GET/POST con manejo uniforme de errores
+│   │   └── parabank_api_client.py # login, cuentas, transferencias, creación de cuentas
+│   └── tests/
+│       ├── test_api_authorization.py  # OWASP API1: Broken Object Level Authorization
+│       ├── test_api_functional.py     # Login y transferencias vía API
+│       └── test_api_contracts.py      # Validación de schema de las respuestas
+└── .github/workflows/ci.yml      # Corre ambas suites en cada push
 ```
+
+## Suite de UI (Selenium + Page Object Model)
 
 ### Por qué Page Object Model
 
@@ -103,6 +119,57 @@ separado (riesgo de fuerza bruta sin mitigación), pero automatizarlo como
 test binario pass/fail no aporta valor sobre un sistema donde ya se sabe que
 el control no existe.
 
+## Suite de API (requests)
+
+### Por qué un cliente de API dedicado
+
+`api_tests/clients/parabank_api_client.py` cumple, para la API, el mismo rol
+que los Page Objects cumplen para la UI: los tests nunca arman URLs ni leen
+`response.json()` a mano — llaman `api_client.login(...)`, `api_client.transfer(...)`,
+métodos con nombre de negocio. A diferencia de las Page Objects, acá no hay
+una clase por pantalla: es una sola clase para todos los endpoints, porque
+es una API plana de un puñado de recursos relacionados (login, cuentas,
+transferencias); separarla en más clases habría sido complejidad sin
+beneficio real.
+
+Todas las rutas de la API (`/login/{user}/{pass}`, `/customers/{id}/accounts`,
+`/accounts/{id}`, `/transfer`, `/createAccount`) fueron verificadas con
+`curl` antes de escribir una sola línea de cliente — igual que los locators
+de la suite de UI, no son rutas supuestas.
+
+### Casos de prueba — API
+
+| ID | Nombre | Objetivo (ISTQB) | Referencia |
+|---|---|---|---|
+| TC-API-SEC-001 | Acceso a cuenta ajena sin autenticación | Un cliente no debería poder leer el saldo de una cuenta que no le pertenece solo por conocer su ID | OWASP API1:2023 – Broken Object Level Authorization |
+| TC-API-SEC-002 | Transferencia sin autenticación | La operación más sensible del negocio no debería ejecutarse sin identidad autenticada | OWASP API1:2023 / API2:2023 |
+| TC-API-SEC-003 | Creación de cuenta para cliente ajeno | Solo el propio cliente debería poder abrir cuentas asociadas a su ID | OWASP API1:2023 |
+| TC-API-FUNC-001 / 002 | Login válido / inválido vía API | Camino feliz y rechazo, verificados directamente contra el backend | — |
+| TC-API-FUNC-003 | Transferencia válida actualiza saldo (API) | Misma operación crítica que TC-FUNC-001, confirmada desde una segunda capa independiente | — |
+| TC-API-CONTRACT-001 / 002 | Schema de `/accounts` y `/login` | La estructura de la respuesta (campos y tipos) no cambia de forma inadvertida | — |
+
+### Hallazgo estrella: la API no aplica autorización en ningún endpoint
+
+Los tres casos `TC-API-SEC-*` están marcados `xfail(strict=True)` porque
+documentan un defecto real, confirmado primero con `curl` y luego con la
+suite: **ningún endpoint de la API REST de ParaBank exige autenticación**.
+Con solo conocer (o adivinar) un `accountId` o `customerId`:
+
+```
+GET  /services/bank/customers/{id}/accounts   → 200, expone TODOS los saldos de ese cliente
+GET  /services/bank/accounts/{id}             → 200, cuenta de un cliente distinto, sin permiso alguno
+POST /services/bank/transfer?...              → 200, transferencia ejecutada sin login
+POST /services/bank/createAccount?...         → 200, cuenta nueva creada sin login
+```
+
+En términos de [OWASP API Security Top 10](https://owasp.org/API-Security/editions/2023/en/0x11-t10/),
+esto es **API1:2023 – Broken Object Level Authorization**, la categoría #1
+de vulnerabilidades en APIs a nivel mundial. Es, además, el mismo principio
+de "documentar el defecto real en vez de forzar un verde" que ya se aplicó
+en `TC-FUNC-002`: cada test explica en su `reason` de `xfail` qué se
+verificó y cómo, para que quede como evidencia auditable en cada corrida de
+CI, no como una nota aparte que se desactualiza.
+
 ## Limitación conocida del entorno de pruebas
 
 Las credenciales por defecto (`john` / `demo`) corresponden a una cuenta
@@ -115,12 +182,23 @@ del entorno público de ParaBank, no del framework: en un pipeline real de un
 banco, esto se resolvería contra un entorno de pruebas aislado con datos
 sintéticos propios.
 
+Adicionalmente, `TC-API-SEC-003` crea una cuenta nueva en la base demo
+compartida cada vez que corre (es, literalmente, el defecto que el test
+documenta: la API la crea sin pedir nada a cambio). Es el mismo tipo de
+efecto colateral que miles de personas generan a diario practicando en este
+entorno público — no un side effect introducido por el framework.
+
 ## Cómo ejecutar
 
 ```bash
 pip install -r requirements.txt
-pytest tests/ -v
+pytest tests/ api_tests/ -v
 ```
+
+También se pueden correr por separado: `pytest tests/ -v` (solo UI, ~1-2 min)
+o `pytest api_tests/ -v` (solo API, ~20 segundos) — la diferencia de tiempo
+es en sí misma una buena forma de explicar en una entrevista por qué una
+suite de API complementa a una de UI en vez de reemplazarla.
 
 Variables de entorno soportadas (todas opcionales, ver `config.py`):
 
@@ -129,44 +207,75 @@ Variables de entorno soportadas (todas opcionales, ver `config.py`):
 | `PARABANK_BASE_URL` | `https://parabank.parasoft.com/parabank` |
 | `PARABANK_USERNAME` | `john` |
 | `PARABANK_PASSWORD` | `demo` |
-| `HEADLESS` | `true` |
+| `HEADLESS` | `true` (solo afecta a `tests/`, la suite de UI) |
 
-Para ver el navegador durante la ejecución local:
+Para ver el navegador durante la ejecución local de la suite de UI:
 
 ```bash
 HEADLESS=false pytest tests/ -v
 ```
 
-## Evidencia automática de fallos (screenshots)
+## Evidencia automática de fallos
 
-`conftest.py` define un fixture `autouse` (`capturar_screenshot_en_fallo`) que
-se activa en **cualquier** test de la suite sin que cada uno tenga que
-pedirlo explícitamente. Cuando un test falla de forma **inesperada** —no
-aplica a `TC-FUNC-002`, que está documentado como `xfail`—, guarda un
-`.png` del estado exacto del navegador en `screenshots/`, con el nombre del
-test que falló (ej. `screenshots/test_tc_sec_001_sql_injection_en_login[admin'--].png`).
+Ambas suites capturan evidencia automáticamente cuando un test falla de
+forma **inesperada** (no aplica a los `xfail` documentados: esos ya están
+explicados en el propio código). El mecanismo es el mismo principio aplicado
+a lo que tiene sentido en cada capa:
 
-Técnicamente, esto requiere resolver un problema de orden: Pytest solo sabe
-si un test falló *después* de que terminó, pero para ese momento el fixture
-`driver` ya cerró el navegador. Por eso `conftest.py` implementa también el
-hook `pytest_runtest_makereport`, que intercepta el resultado de cada test
+- **UI** (`tests/conftest.py`) — un screenshot (`.png`) del estado exacto
+  del navegador, en `screenshots/`.
+- **API** (`api_tests/conftest.py`) — un JSON con la última petición y
+  respuesta HTTP (método, URL, parámetros, status code, body), en
+  `api_tests/evidence/`. No tiene sentido "una foto" de una API sin interfaz
+  visual; lo que un desarrollador necesita para reproducir el bug es
+  exactamente ese par petición/respuesta.
+
+Ninguna de las dos carpetas se versiona (están en `.gitignore`, igual que
+`reports/`): son artefactos generados en cada corrida, no código fuente.
+
+### Detalle técnico: `conftest.py` de UI
+
+Esto requiere resolver un problema de orden: Pytest solo sabe si un test
+falló *después* de que terminó, pero para ese momento el fixture `driver` ya
+cerró el navegador. Por eso `tests/conftest.py` implementa también el hook
+`pytest_runtest_makereport`, que intercepta el resultado de cada test
 mientras el navegador **todavía está abierto**, y lo deja disponible para
 que el fixture de screenshot lo consulte antes de que Selenium haga el
 teardown.
 
-La carpeta `screenshots/` no se versiona (está en `.gitignore`, igual que
-`reports/`): es un artefacto generado en cada corrida, no código fuente.
+### Detalle técnico: `conftest.py` de API
+
+Acá no hay problema de orden que resolver: `last_response` queda guardado en
+memoria en el `ParaBankApiClient` en el momento mismo en que se hizo la
+petición, y cerrar la sesión HTTP después no borra esos datos —a diferencia
+de cerrar un proceso de navegador, que sí impide tomar una screenshot nueva—.
+Por eso el fixture `capturar_evidencia_en_fallo` no necesita el mismo truco
+de dependencias explícitas que sí necesita el de UI.
+
+### Por qué dos `conftest.py` en vez de uno en la raíz
+
+Un `conftest.py` en la raíz del repo aplicaría a **todo** el árbol de tests,
+incluyendo `api_tests/`. Como el fixture de screenshot es `autouse=True` y
+depende de `driver`, cada test de API terminaría levantando un Chrome
+innecesariamente solo para satisfacer esa dependencia. Pytest resuelve
+fixtures por cercanía: un `conftest.py` dentro de `tests/` solo aplica a los
+tests que viven ahí, así que cada suite queda con exactamente las fixtures
+que necesita y ninguna de las que no.
 
 ## CI/CD
 
-`.github/workflows/ci.yml` ejecuta la suite completa en Chrome headless en
-cada `push` y `pull_request`, publicando el reporte JUnit XML como artefacto
-del workflow.
+`.github/workflows/ci.yml` ejecuta **ambas suites** (`tests/` y `api_tests/`)
+en cada `push` y `pull_request`, publicando el reporte JUnit XML combinado
+como artefacto del workflow. Chrome se instala una sola vez en el runner y
+solo lo usa la suite de UI; la de API corre sobre el mismo runner sin
+necesitarlo.
 
 ## Stack
 
 - Python 3.11
-- Selenium WebDriver 4.x
+- Selenium WebDriver 4.x (suite de UI)
+- `requests` (suite de API)
+- `jsonschema` (validación de contrato/schema)
 - Pytest 7.x
 - `webdriver-manager` (gestión automática de ChromeDriver, sin instalación manual)
 - GitHub Actions

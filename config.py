@@ -12,6 +12,17 @@ import os
 # URL base de la aplicación bajo prueba (AUT - Application Under Test)
 BASE_URL = os.getenv("PARABANK_BASE_URL", "https://parabank.parasoft.com/parabank")
 
+# URL base de la API REST de ParaBank (distinta de la UI: no es la misma ruta
+# "services_proxy" que usa el front-end vía AJAX, sino la API pública real
+# documentada, verificada directamente con curl antes de construir los tests).
+API_BASE_URL = f"{BASE_URL}/services/bank"
+
+# ID del cliente demo (john/demo) en la base de datos de ParaBank. Se usa en
+# los tests de API para pedir SUS PROPIAS cuentas de forma legítima; el
+# hallazgo de seguridad (ver api_tests/) es que la API no exige que el
+# "customerId" de la URL coincida con quien está haciendo la petición.
+VALID_CUSTOMER_ID = 12212
+
 # Credenciales de una cuenta demo pública y persistente de ParaBank.
 #
 # IMPORTANTE — limitación conocida del entorno de pruebas:

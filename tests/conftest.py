@@ -1,5 +1,12 @@
 """
-Fixtures compartidas de Pytest.
+Fixtures compartidas de los tests de UI (Selenium).
+
+Vive DENTRO de tests/ —y no en la raíz del repo— a propósito: un conftest.py
+en la raíz aplicaría a todo el árbol de tests, incluyendo api_tests/, y
+forzaría a los tests de API (que no usan navegador) a levantar una instancia
+de Chrome solo para satisfacer el fixture `driver` del que dependen. Pytest
+resuelve fixtures por cercanía: un conftest.py dentro de tests/ solo aplica a
+los tests que viven ahí.
 
 El fixture `driver` centraliza el ciclo de vida completo (setup/teardown) del
 WebDriver para que ningún test tenga que instanciar ni cerrar el navegador
@@ -75,7 +82,7 @@ def capturar_screenshot_en_fallo(request, driver):
     ya están explicados en el código, no necesitan evidencia visual extra).
 
     Es autouse porque su valor es justamente no requerir que cada test lo
-    pida explícitamente: cualquier test nuevo que se agregue a la suite
+    pida explícitamente: cualquier test nuevo que se agregue a esta carpeta
     queda con esta protección automáticamente.
 
     IMPORTANTE: este fixture debe recibir `driver` como parámetro (aunque no
@@ -83,9 +90,9 @@ def capturar_screenshot_en_fallo(request, driver):
     teardown. Pytest finaliza los fixtures en orden inverso al de su
     creación; al declarar esta dependencia, Pytest garantiza que el bloque
     posterior al `yield` corre ANTES de que `driver` haga su propio teardown
-    (chrome_driver.quit() en conftest.py). Sin esta dependencia explícita, el
-    navegador ya está cerrado cuando se intenta capturar la screenshot y
-    save_screenshot() falla con un error de conexión.
+    (chrome_driver.quit()). Sin esta dependencia explícita, el navegador ya
+    está cerrado cuando se intenta capturar la screenshot y save_screenshot()
+    falla con un error de conexión.
     """
     yield
 
