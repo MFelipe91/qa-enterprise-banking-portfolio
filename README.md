@@ -14,7 +14,7 @@ monetarias**.
 ```
 qa-enterprise-banking-portfolio/
 ├── config.py              # BASE_URL, credenciales y timeouts (vía env vars)
-├── conftest.py             # Fixture de Pytest: ciclo de vida del WebDriver
+├── conftest.py             # Fixture del WebDriver + captura automática de screenshots en fallos
 ├── requirements.txt
 ├── pages/
 │   ├── base_page.py        # find / find_optional / click / type
@@ -136,6 +136,26 @@ Para ver el navegador durante la ejecución local:
 ```bash
 HEADLESS=false pytest tests/ -v
 ```
+
+## Evidencia automática de fallos (screenshots)
+
+`conftest.py` define un fixture `autouse` (`capturar_screenshot_en_fallo`) que
+se activa en **cualquier** test de la suite sin que cada uno tenga que
+pedirlo explícitamente. Cuando un test falla de forma **inesperada** —no
+aplica a `TC-FUNC-002`, que está documentado como `xfail`—, guarda un
+`.png` del estado exacto del navegador en `screenshots/`, con el nombre del
+test que falló (ej. `screenshots/test_tc_sec_001_sql_injection_en_login[admin'--].png`).
+
+Técnicamente, esto requiere resolver un problema de orden: Pytest solo sabe
+si un test falló *después* de que terminó, pero para ese momento el fixture
+`driver` ya cerró el navegador. Por eso `conftest.py` implementa también el
+hook `pytest_runtest_makereport`, que intercepta el resultado de cada test
+mientras el navegador **todavía está abierto**, y lo deja disponible para
+que el fixture de screenshot lo consulte antes de que Selenium haga el
+teardown.
+
+La carpeta `screenshots/` no se versiona (está en `.gitignore`, igual que
+`reports/`): es un artefacto generado en cada corrida, no código fuente.
 
 ## CI/CD
 

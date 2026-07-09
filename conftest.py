@@ -8,6 +8,8 @@ finalizar el test —incluso si este falla o lanza una excepción— evitando
 procesos de Chrome huérfanos que degradarían ejecuciones futuras en CI.
 """
 
+import os
+
 import pytest
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
@@ -15,6 +17,8 @@ from selenium.webdriver.chrome.service import Service
 from webdriver_manager.chrome import ChromeDriverManager
 
 from config import HEADLESS
+
+SCREENSHOTS_DIR = "screenshots"
 
 
 @pytest.fixture
@@ -47,3 +51,50 @@ def driver():
     yield chrome_driver
 
     chrome_driver.quit()
+
+
+@pytest.hookimpl(tryfirst=True, hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """
+    Pytest solo sabe si un test pasó o falló DESPUÉS de que ya terminó —para
+    entonces el fixture `driver` ya hizo su teardown y cerró el navegador—.
+    Este hook intercepta el resultado de cada fase (setup/call/teardown) y lo
+    guarda en el propio `item` (ej. `item.rep_call`), para que el fixture de
+    abajo pueda consultarlo mientras el navegador SIGUE abierto.
+    """
+    outcome = yield
+    report = outcome.get_result()
+    setattr(item, f"rep_{report.when}", report)
+
+
+@pytest.fixture(autouse=True)
+def capturar_screenshot_en_fallo(request, driver):
+    """
+    Guarda un screenshot del navegador en el momento exacto de un fallo
+    INESPERADO (no aplica a los `xfail` documentados, como TC-FUNC-002: esos
+    ya están explicados en el código, no necesitan evidencia visual extra).
+
+    Es autouse porque su valor es justamente no requerir que cada test lo
+    pida explícitamente: cualquier test nuevo que se agregue a la suite
+    queda con esta protección automáticamente.
+
+    IMPORTANTE: este fixture debe recibir `driver` como parámetro (aunque no
+    se use directamente en el setup) para forzar el orden correcto de
+    teardown. Pytest finaliza los fixtures en orden inverso al de su
+    creación; al declarar esta dependencia, Pytest garantiza que el bloque
+    posterior al `yield` corre ANTES de que `driver` haga su propio teardown
+    (chrome_driver.quit() en conftest.py). Sin esta dependencia explícita, el
+    navegador ya está cerrado cuando se intenta capturar la screenshot y
+    save_screenshot() falla con un error de conexión.
+    """
+    yield
+
+    resultado = getattr(request.node, "rep_call", None)
+    if resultado is None or not resultado.failed:
+        return
+
+    os.makedirs(SCREENSHOTS_DIR, exist_ok=True)
+    nombre_archivo = request.node.name.replace("/", "_").replace("::", "__") + ".png"
+    ruta = os.path.join(SCREENSHOTS_DIR, nombre_archivo)
+    driver.save_screenshot(ruta)
+    print(f"\n[screenshot] Fallo capturado en: {ruta}")
